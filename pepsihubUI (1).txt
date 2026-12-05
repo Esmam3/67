@@ -162,6 +162,7 @@ local Settings = {
 	Glass = false,
 	GlassPopups = false,
 	NoShadows = false,
+	NoBackShadow = false,
 	MenuScale = 1,
 	ShowButton = true,
 	Watermark = true,
@@ -625,18 +626,21 @@ function Library._float(object)
 	return object
 end
 
--- Remove shadows (Settings > Remove shadows): every drop shadow is a plain dark frame behind its owner,
--- so hiding it is all it takes. Shadows are registered here as they are made.
-function Library._shadow(object)
-	Library._Shadows[object] = true
-	object.Visible = not Settings.NoShadows
+-- Shadows come in two kinds, each with its own switch in Settings:
+--   "Remove shadows"            the soft, fading shadow AROUND things (window, open button, switch knobs)
+--   "Remove shadow behind UI"   the dark shade BEHIND the window, seen through it on Glass or Transparency
+-- Every shadow is registered here as it is made, with the setting that hides it.
+function Library._shadow(object, setting)
+	setting = setting or "NoShadows"
+	Library._Shadows[object] = setting
+	object.Visible = not Settings[setting]
 	return object
 end
 
 function Library._applyShadows()
-	for object in pairs(Library._Shadows) do
+	for object, setting in pairs(Library._Shadows) do
 		if object.Parent then
-			object.Visible = not Settings.NoShadows
+			object.Visible = not Settings[setting]
 		end
 	end
 end
@@ -2175,7 +2179,7 @@ function Library:SetSetting(key, value)
 		applyGlass(false)
 	elseif key == "Glass" then
 		applyGlass(true)
-	elseif key == "NoShadows" then
+	elseif key == "NoShadows" or key == "NoBackShadow" then
 		Library._applyShadows()
 	elseif key == "GlassPopups" then
 		applyGlass(true)
@@ -3689,23 +3693,36 @@ function Library:CreateWindow(opts)
 	self.Holder = holder
 	self.Scale = create("UIScale", { Scale = 1, Parent = holder })
 	self.Shadows = {}
-	-- Soft shadow: many faint layers, a bit lower than the window.
-	local SHADOW = { { 24, 0.94 }, { 10, 0.9 } }
+	-- The window's shadow is two separate things, so each can be switched off on its own:
+	-- 1. the soft fade AROUND the window: rings (outlines only, nothing behind the window itself)
+	local SHADOW = { { 12, 0.94 }, { 5, 0.9 } } -- ring width, transparency
 	self.ShadowSpec = SHADOW
 	for i, layer in ipairs(SHADOW) do
-		local shadow = create("Frame", {
+		local ring = create("Frame", {
 			Name = "Shadow",
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.new(0.5, 0, 0.5, 10),
-			Size = UDim2.new(1, layer[1], 1, layer[1]),
-			BackgroundColor3 = Color3.new(0, 0, 0),
-			BackgroundTransparency = layer[2],
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
 			Parent = holder,
 		})
-		corner(16 + layer[1] / 2, shadow)
-		Library._shadow(shadow)
-		self.Shadows[i] = shadow
+		corner(16, ring)
+		Library._shadow(ring)
+		self.Shadows[i] = stroke(ring, layer[2], layer[1], Color3.new(0, 0, 0))
 	end
+	-- 2. the dark shade BEHIND the window, the size of the window: it only shows through a see-through
+	--    window (Glass, Transparency) and makes it darker
+	local shade = create("Frame", {
+		Name = "ShadowBack",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = Color3.new(0, 0, 0),
+		BackgroundTransparency = 0.85,
+		Parent = holder,
+	})
+	corner(16, shade)
+	Library._shadow(shade, "NoBackShadow")
 
 	local main = create("Frame", {
 		Name = "Main",
@@ -4396,7 +4413,7 @@ function Window:_lift(on)
 	tween(self.Scale, { Scale = self.TargetScale * (on and 1.012 or 1) }, on and 0.18 or 0.3, on and Enum.EasingStyle.Quint or Enum.EasingStyle.Back)
 	for i, shadow in ipairs(self.Shadows) do
 		local spec = self.ShadowSpec[i]
-		tween(shadow, { BackgroundTransparency = spec[2] - (on and 0.02 or 0), Size = UDim2.new(1, spec[1] + (on and 10 or 0), 1, spec[1] + (on and 10 or 0)), Position = UDim2.new(0.5, 0, 0.5, on and 18 or 10) }, 0.22)
+		tween(shadow, { Transparency = spec[2] - (on and 0.02 or 0), Thickness = spec[1] + (on and 5 or 0) }, 0.22)
 	end
 	tween(self.MainStroke, { Transparency = on and 0.75 or 0.86 }, 0.2)
 end
@@ -12350,8 +12367,11 @@ function Window:BuildSettings(opts)
 	noSave(look2:Toggle({ Setting = "GlassPopups", Name = "Glass popups", Description = "Notifications, the watermark, the keybind list and on-screen buttons get the see-through glass look too", Default = Settings.GlassPopups, Callback = function(on)
 		Library:SetSetting("GlassPopups", on)
 	end }))
-	noSave(look2:Toggle({ Setting = "NoShadows", Name = "Remove shadows", Description = "Hides the dark shadow around the window, the open button and the switches", Default = Settings.NoShadows, Callback = function(on)
+	noSave(look2:Toggle({ Setting = "NoShadows", Name = "Remove shadows", Description = "Hides the soft fading shadow around the window, the open button and the switches", Default = Settings.NoShadows, Callback = function(on)
 		Library:SetSetting("NoShadows", on)
+	end }))
+	noSave(look2:Toggle({ Setting = "NoBackShadow", Name = "Remove shadow behind UI", Description = "Takes away the dark shade behind the window, which shows through it on Glass or Transparency", Default = Settings.NoBackShadow, Callback = function(on)
+		Library:SetSetting("NoBackShadow", on)
 	end }))
 	noSave(look2:Toggle({ Setting = "Blur", Name = "Blur the game", Description = "Blurs the background while the menu is open", Default = Settings.Blur, Callback = function(on)
 		Library:SetSetting("Blur", on)
