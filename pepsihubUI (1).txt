@@ -163,6 +163,14 @@ do
 			end
 		end
 		pcall(setIdentity, base)
+		-- an executor that reports another number after the change: take that one, so the change is
+		-- not repeated on every call
+		if getIdentity then
+			local ok, id = pcall(getIdentity)
+			if ok and type(id) == "number" and id >= 6 then
+				base = id
+			end
+		end
 	end
 	-- For things a script calls while it runs (a notification, a console line): the thread gets back
 	-- the identity it came with, a script that lowered it on purpose keeps working.
@@ -1052,8 +1060,10 @@ local colorProps = {
 
 -- create("Frame", { BackgroundColor3 = "Section", FontFace = "Bold", ... })
 -- A colour given as a slot name is bound to the theme; a weight name sets a themed font.
+local function setParent(object, parent)
+	object.Parent = parent
+end
 local function create(className, props, children)
-	Library._elevate()
 	local object = Instance.new(className)
 	local parent
 	for k, v in pairs(props or {}) do
@@ -1085,9 +1095,7 @@ local function create(className, props, children)
 		end
 	end
 	if parent then
-		if not pcall(function()
-			object.Parent = parent
-		end) then
+		if not pcall(setParent, object, parent) then
 			-- the thread lost its rights without its identity number changing: force them back
 			Library._elevate(true)
 			object.Parent = parent
@@ -3633,6 +3641,7 @@ local function iconButton(parent, name, glyph, size, onClick, opts)
 end
 
 function Library:CreateWindow(opts)
+	Library._elevate()
 	opts = opts or {}
 	-- Running the script again replaces the old menu instead of stacking a second one.
 	local env = (type(getgenv) == "function" and getgenv()) or _G
@@ -6506,6 +6515,7 @@ end
 -- Tabs
 -- ======================================================================
 function Window:Tab(opts)
+	Library._elevate()
 	if type(opts) == "string" then
 		opts = { Name = opts }
 	end
@@ -7057,6 +7067,7 @@ local function newContainer(window, page, frame, parent, root)
 end
 
 function Tab:Section(opts)
+	Library._elevate()
 	if type(opts) == "string" then
 		opts = { Name = opts }
 	end
@@ -7486,6 +7497,7 @@ function recentLongPress()
 end
 
 function newElement(container, kind, opts, height)
+	Library._elevate()
 	opts = opts or {}
 	local window = container.Window
 	container.Count += 1
