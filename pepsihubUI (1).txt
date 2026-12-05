@@ -129,57 +129,6 @@ local Library = {
 	_Shadows = {}, -- every drop shadow (window, open button, switch knobs), hidden by Settings > Remove shadows
 	_Float = {}, -- surface outside the window (notification, watermark, keybind list) -> its normal transparency
 }
-
--- Thread rights. Some executors (Delta) take the executor's rights away from a thread once it has
--- called the game's own code (require, a game function) or lowered its identity itself. Such a thread
--- can no longer touch the menu ("lacking capability Plugin") and the menu stops being built halfway.
--- Everything the library creates therefore first gives the thread its rights back.
-do
-	local env = getgenv and getgenv() or {}
-	local getIdentity = env.getthreadidentity or env.getidentity or env.getthreadcontext
-	local setIdentity = env.setthreadidentity or env.setidentity or env.setthreadcontext
-	local base
-	pcall(function()
-		base = getIdentity()
-	end)
-	if type(base) ~= "number" or base < 6 then
-		base = 8
-	end
-	function Library._idNow()
-		if getIdentity and setIdentity then
-			local ok, id = pcall(getIdentity)
-			return ok and id or nil
-		end
-		return nil
-	end
-	function Library._elevate(force)
-		if not setIdentity then
-			return
-		end
-		if getIdentity and not force then
-			local ok, id = pcall(getIdentity)
-			if ok and id == base then
-				return
-			end
-		end
-		pcall(setIdentity, base)
-		-- an executor that reports another number after the change: take that one, so the change is
-		-- not repeated on every call
-		if getIdentity then
-			local ok, id = pcall(getIdentity)
-			if ok and type(id) == "number" and id >= 6 then
-				base = id
-			end
-		end
-	end
-	-- For things a script calls while it runs (a notification, a console line): the thread gets back
-	-- the identity it came with, a script that lowered it on purpose keeps working.
-	function Library._idBack(id)
-		if type(id) == "number" and id ~= base and setIdentity then
-			pcall(setIdentity, id)
-		end
-	end
-end
 Library.__index = Library
 
 -- Settings that belong to the person, not the game. Saved in PepsiUI/settings.json so every
@@ -1060,9 +1009,6 @@ local colorProps = {
 
 -- create("Frame", { BackgroundColor3 = "Section", FontFace = "Bold", ... })
 -- A colour given as a slot name is bound to the theme; a weight name sets a themed font.
-local function setParent(object, parent)
-	object.Parent = parent
-end
 local function create(className, props, children)
 	local object = Instance.new(className)
 	local parent
@@ -1095,11 +1041,7 @@ local function create(className, props, children)
 		end
 	end
 	if parent then
-		if not pcall(setParent, object, parent) then
-			-- the thread lost its rights without its identity number changing: force them back
-			Library._elevate(true)
-			object.Parent = parent
-		end
+		object.Parent = parent
 	end
 	return object
 end
@@ -1957,14 +1899,10 @@ function Library._glassLook(stored)
 	if not Settings.Glass then
 		return alpha, card and Theme.Section or Theme.Background
 	end
-	-- the Transparency slider works on top of the glass look, over its whole range: 0% is the plain
-	-- glass, every step up is a visibly clearer window
-	local floor = math.max(base, card and 0.91 or (Theme.Light and 0.4 or 0.5))
-	alpha = floor + (1 - floor) * Settings.Transparency * 0.9
 	if card then
-		return alpha, Color3.new(1, 1, 1)
+		return math.max(alpha, 0.91), Color3.new(1, 1, 1)
 	end
-	return alpha, Theme.Background:Lerp(Color3.new(1, 1, 1), Theme.Light and 0 or 0.08)
+	return math.max(alpha, Theme.Light and 0.4 or 0.5), Theme.Background:Lerp(Color3.new(1, 1, 1), Theme.Light and 0 or 0.08)
 end
 
 local function applyGlass(smooth)
@@ -3641,7 +3579,6 @@ local function iconButton(parent, name, glyph, size, onClick, opts)
 end
 
 function Library:CreateWindow(opts)
-	Library._elevate()
 	opts = opts or {}
 	-- Running the script again replaces the old menu instead of stacking a second one.
 	local env = (type(getgenv) == "function" and getgenv()) or _G
@@ -6515,7 +6452,6 @@ end
 -- Tabs
 -- ======================================================================
 function Window:Tab(opts)
-	Library._elevate()
 	if type(opts) == "string" then
 		opts = { Name = opts }
 	end
@@ -7067,7 +7003,6 @@ local function newContainer(window, page, frame, parent, root)
 end
 
 function Tab:Section(opts)
-	Library._elevate()
 	if type(opts) == "string" then
 		opts = { Name = opts }
 	end
@@ -7497,7 +7432,6 @@ function recentLongPress()
 end
 
 function newElement(container, kind, opts, height)
-	Library._elevate()
 	opts = opts or {}
 	local window = container.Window
 	container.Count += 1
@@ -11615,7 +11549,6 @@ function Section:Console(opts)
 	local colors = { Info = "SubText", Success = "Success", Warning = "Warning", Error = "Error", Accent = "AccentA" }
 	local order = 0
 	function e:Log(message, kind)
-		local prevId = Library._idNow()
 		order += 1
 		local stamp = opts.Timestamps == false and "" or ("<font color=\"#" .. toHex(Theme.Dim) .. "\">" .. os.date("%H:%M:%S") .. "</font>  ")
 		local line = text({ Parent = scroll, Text = stamp .. tostring(message), Font = "Mono", Size = 12, Color = colors[kind or "Info"] or "SubText", Wrap = true, Rich = true, Auto = Enum.AutomaticSize.Y, Sz = UDim2.new(1, 0, 0, 0), Order = order })
@@ -11628,7 +11561,6 @@ function Section:Console(opts)
 				scroll.CanvasPosition = Vector2.new(0, scroll.AbsoluteCanvasSize.Y)
 			end)
 		end)
-		Library._idBack(prevId)
 	end
 	e.Print = e.Log
 	e.Add = e.Log
@@ -12902,17 +12834,6 @@ function Window:Filter(query)
 		if box then
 			box.Text = tostring(query)
 		end
-	end
-end
-
-
-do
-	local rawNotify = Library.Notify
-	function Library:Notify(...)
-		local id = Library._idNow()
-		local result = rawNotify(self, ...)
-		Library._idBack(id)
-		return result
 	end
 end
 
