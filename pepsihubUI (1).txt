@@ -1900,9 +1900,9 @@ function Library._glassLook(stored)
 		return alpha, card and Theme.Section or Theme.Background
 	end
 	if card then
-		return math.max(alpha, 0.91), Color3.new(1, 1, 1)
+		return math.max(base, 0.91) + (1 - math.max(base, 0.91)) * Settings.Transparency * 0.9, Color3.new(1, 1, 1)
 	end
-	return math.max(alpha, Theme.Light and 0.4 or 0.5), Theme.Background:Lerp(Color3.new(1, 1, 1), Theme.Light and 0 or 0.08)
+	return math.max(base, Theme.Light and 0.4 or 0.5) + (1 - math.max(base, Theme.Light and 0.4 or 0.5)) * Settings.Transparency * 0.9, Theme.Background:Lerp(Color3.new(1, 1, 1), Theme.Light and 0 or 0.08)
 end
 
 local function applyGlass(smooth)
