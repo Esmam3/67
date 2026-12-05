@@ -1,5 +1,5 @@
 --[[
-	Pepsi UI v2.2
+	Pepsi UI v2.3
 	The Pepsi Hub interface library. PC and mobile, fully themeable, animated, with sounds.
 
 	-------------------------------------------------------------------------
@@ -111,7 +111,7 @@ local LocalPlayer = Players.LocalPlayer
 local rgb = Color3.fromRGB
 
 local Library = {
-	Version = "2.2.0",
+	Version = "2.3.0",
 	Flags = {},
 	Options = {},
 	Toggles = {},
@@ -123,6 +123,11 @@ local Library = {
 	Unloaded = false,
 	Mobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled,
 	Folder = "PepsiUI",
+	-- Glass setting: registries kept on the library (not as new top-level locals)
+	_GlassStrokes = {}, -- section edge -> its normal transparency
+	_Soft = {}, -- inner panel (search box, tab bar, fields...) -> the transparency it has without Glass
+	_Shadows = {}, -- every drop shadow (window, open button, switch knobs), hidden by Settings > Remove shadows
+	_Float = {}, -- surface outside the window (notification, watermark, keybind list) -> its normal transparency
 }
 Library.__index = Library
 
@@ -154,6 +159,9 @@ local Settings = {
 	Snow = true,
 	CursorGlow = false,
 	Blur = false,
+	Glass = false,
+	GlassPopups = false,
+	NoShadows = false,
 	MenuScale = 1,
 	ShowButton = true,
 	Watermark = true,
@@ -541,6 +549,98 @@ local function unbind(object, property)
 	end
 end
 
+-- ======================================================================
+-- Glass (Settings > Glass)
+-- With Glass on, the window is a sheet of frosted glass: the game is blurred behind the open menu, the
+-- window is a see-through tint, and every panel on it (section cards, search box, tab bars, fields...)
+-- becomes a faint light veil instead of a solid block. Small controls (switches, slider tracks,
+-- checkboxes) and anything painted in an accent colour stay solid so they are still easy to read.
+-- ======================================================================
+-- The theme slot behind an inner panel's fill, or nil when the fill is no longer a plain panel colour
+-- (a selected pill that was given the accent gradient, a colour a painter set by hand...).
+function Library._softSlot(object)
+	local props = Bindings.Field[object]
+	if props and props.BackgroundColor3 then
+		return "Field"
+	end
+	props = Bindings.Element[object]
+	if props and props.BackgroundColor3 then
+		return "Element"
+	end
+	props = Bindings.ElementHover[object]
+	if props and props.BackgroundColor3 then
+		return "ElementHover"
+	end
+	return nil
+end
+
+-- What an inner panel's transparency becomes on glass: 16% of its normal strength, as a white veil.
+function Library._softAlpha(normal)
+	return 1 - (1 - normal) * 0.16
+end
+
+-- Called by tween() and setProps() for every change: remembers the normal transparency of an inner
+-- panel and, with Glass on, swaps in the glass one. Returns the props to really apply.
+function Library._softProps(object, props)
+	local normal = props.BackgroundTransparency
+	if normal ~= nil and Library._Float[object] ~= nil and Library._softSkip ~= props then
+		Library._Float[object] = normal
+		if Settings.GlassPopups then
+			props = table.clone(props)
+			props.BackgroundTransparency = Library._floatLook(normal)
+			Library._softSkip = props
+		end
+		return props
+	end
+	if normal == nil or Library._Soft[object] == nil or Library._softSkip == props then
+		return props
+	end
+	Library._Soft[object] = normal
+	if Settings.Glass and Library._softSlot(object) then
+		props = table.clone(props)
+		props.BackgroundTransparency = Library._softAlpha(normal)
+		Library._softSkip = props
+	end
+	return props
+end
+
+-- Glass popups (Settings > Glass popups): the things that float over the game outside the window
+-- (notifications, the watermark, the keybind list, on-screen buttons) get the window's glass look:
+-- a see-through tint of the theme's background instead of a solid card. Popups that sit on top of the
+-- window itself (dialogs, tooltips, menus) stay solid, text over text would be unreadable.
+-- Returns the transparency and the fill colour for a surface whose normal transparency is `normal`.
+function Library._floatLook(normal)
+	if not Settings.GlassPopups then
+		return normal, Theme.Section
+	end
+	return 1 - (1 - normal) * (Theme.Light and 0.62 or 0.52), Theme.Background:Lerp(Color3.new(1, 1, 1), Theme.Light and 0 or 0.08)
+end
+
+function Library._float(object)
+	local normal = object.BackgroundTransparency
+	Library._Float[object] = normal
+	if Settings.GlassPopups then
+		object.BackgroundTransparency, object.BackgroundColor3 = Library._floatLook(normal)
+	end
+	return object
+end
+
+-- Remove shadows (Settings > Remove shadows): every drop shadow is a plain dark frame behind its owner,
+-- so hiding it is all it takes. Shadows are registered here as they are made.
+function Library._shadow(object)
+	Library._Shadows[object] = true
+	object.Visible = not Settings.NoShadows
+	return object
+end
+
+function Library._applyShadows()
+	for object in pairs(Library._Shadows) do
+		if object.Parent then
+			object.Visible = not Settings.NoShadows
+		end
+	end
+end
+
 local function painter(fn)
 	table.insert(Painters, fn)
 	return fn
@@ -657,6 +757,7 @@ local function setProps(object, props)
 	if ThemeTweens then
 		takeOver(object, props)
 	end
+	props = Library._softProps(object, props)
 	for k, v in pairs(props) do
 		local ok, err = pcall(function()
 			object[k] = v
@@ -674,6 +775,7 @@ local function tween(object, props, time, style, direction, repeatCount, reverse
 	if ThemeTweens then
 		takeOver(object, props)
 	end
+	props = Library._softProps(object, props)
 	time = (time or 0.22) / math.max(0.1, Settings.AnimSpeed)
 	if not Settings.Animations or time <= 0.001 then
 		if repeatCount then
@@ -781,6 +883,10 @@ do
 		end
 		sweep(Gradients, nextOrphans)
 		sweep(Glass, nextOrphans)
+		sweep(Library._GlassStrokes, nextOrphans)
+		sweep(Library._Soft, nextOrphans)
+		sweep(Library._Float, nextOrphans)
+		sweep(Library._Shadows, nextOrphans)
 		sweep(Corners, nextOrphans)
 		sweep(FontObjects, nextOrphans)
 		seenOrphan = nextOrphans
@@ -916,6 +1022,20 @@ local function create(className, props, children)
 	for _, child in ipairs(children or {}) do
 		child.Parent = object
 	end
+	-- An inner panel (filled with Field / Element) joins the Glass registry. Small controls stay out:
+	-- a switch, a slider track or a checkbox must stay solid to be readable on glass.
+	if props and type(props.BackgroundColor3) == "string" and Library._softSlot(object) then
+		local size = props.Size
+		local thin = typeof(size) == "UDim2" and size.Y.Scale == 0 and size.Y.Offset > 0 and size.Y.Offset < 20
+		local name = props.Name
+		if not thin and name ~= "Switch" and name ~= "Fill" and name ~= "Box" and name ~= "Knob" then
+			Library._Soft[object] = object.BackgroundTransparency
+			if Settings.Glass then
+				object.BackgroundColor3 = Color3.new(1, 1, 1)
+				object.BackgroundTransparency = Library._softAlpha(object.BackgroundTransparency)
+			end
+		end
+	end
 	if parent then
 		object.Parent = parent
 	end
@@ -990,10 +1110,16 @@ local function gradient(parent, rotation, a, b)
 	return g
 end
 
--- Big surfaces that follow the Transparency setting.
-local function glass(object, base)
-	Glass[object] = base
-	object.BackgroundTransparency = base + (1 - base) * Settings.Transparency
+-- Big surfaces that follow the Transparency setting (and the Glass setting).
+-- `card` marks a section card: stored as base + 10 so no second table is needed.
+local function glass(object, base, card)
+	local stored = card and (base + 10) or base
+	Glass[object] = stored
+	local alpha, color = Library._glassLook(stored)
+	object.BackgroundTransparency = alpha
+	if Settings.Glass then
+		object.BackgroundColor3 = color
+	end
 	return object
 end
 
@@ -1759,10 +1885,58 @@ local function applyShape()
 	end
 end
 
+-- How one big surface looks right now: its transparency and its fill colour.
+-- Normal: the theme colour and the Transparency slider.
+-- Glass: the window is a see-through tint of the theme's background, a section card is a faint white veil.
+function Library._glassLook(stored)
+	local card = stored >= 10
+	local base = card and stored - 10 or stored
+	local alpha = base + (1 - base) * Settings.Transparency
+	if not Settings.Glass then
+		return alpha, card and Theme.Section or Theme.Background
+	end
+	if card then
+		return math.max(alpha, 0.91), Color3.new(1, 1, 1)
+	end
+	return math.max(alpha, Theme.Light and 0.4 or 0.5), Theme.Background:Lerp(Color3.new(1, 1, 1), Theme.Light and 0 or 0.08)
+end
+
 local function applyGlass(smooth)
-	for object, base in pairs(Glass) do
+	for object, stored in pairs(Glass) do
 		if object.Parent then
-			paint(object, { BackgroundTransparency = base + (1 - base) * Settings.Transparency }, smooth, 0.2)
+			local alpha, color = Library._glassLook(stored)
+			paint(object, { BackgroundTransparency = alpha, BackgroundColor3 = color }, smooth, 0.2)
+		end
+	end
+	-- a glass card needs a clearer edge to read as a card
+	for edge, base in pairs(Library._GlassStrokes) do
+		if edge.Parent then
+			paint(edge, { Transparency = Settings.Glass and math.min(base, 0.8) or base }, smooth, 0.2)
+		end
+	end
+	-- inner panels: light veils on glass, their own theme colour otherwise
+	for object, normal in pairs(Library._Soft) do
+		local slot = object.Parent and Library._softSlot(object)
+		if slot then
+			local props = {
+				BackgroundTransparency = Settings.Glass and Library._softAlpha(normal) or normal,
+				BackgroundColor3 = Settings.Glass and Color3.new(1, 1, 1) or Theme[slot],
+			}
+			Library._softSkip = props
+			paint(object, props, smooth, 0.2)
+		end
+	end
+	if Library._Island and Library._Island.Parent then
+		paint(Library._Island, { BackgroundTransparency = Settings.GlassPopups and 0.45 or 0 }, smooth, 0.2)
+	end
+	-- surfaces outside the window (Glass popups); one that was recoloured by hand is left alone
+	for object, normal in pairs(Library._Float) do
+		local bound = object.Parent and Bindings.Section[object]
+		if bound and bound.BackgroundColor3 then
+			local alpha, color = Library._floatLook(normal)
+			local props = { BackgroundTransparency = alpha, BackgroundColor3 = color }
+			Library._softSkip = props
+			paint(object, props, smooth, 0.2)
 		end
 	end
 end
@@ -1789,7 +1963,18 @@ local function applyTheme(smooth)
 						pending[object] = entry
 					end
 					for prop in pairs(props) do
-						entry[prop] = value
+						-- on glass the big surfaces and inner panels keep their glass fill, whatever the theme says
+						if Settings.Glass and prop == "BackgroundColor3" and Glass[object] then
+							local _, color = Library._glassLook(Glass[object])
+							entry[prop] = color
+						elseif Settings.Glass and prop == "BackgroundColor3" and Library._Soft[object] ~= nil and (slot == "Field" or slot == "Element" or slot == "ElementHover") then
+							entry[prop] = Color3.new(1, 1, 1)
+						elseif Settings.GlassPopups and prop == "BackgroundColor3" and slot == "Section" and Library._Float[object] ~= nil then
+							local _, color = Library._floatLook(0)
+							entry[prop] = color
+						else
+							entry[prop] = value
+						end
 					end
 				end
 			end
@@ -1968,6 +2153,7 @@ function Library:ResetSettings()
 	applyFonts()
 	applyShape()
 	applyGlass(true)
+	Library._applyShadows()
 	applyTheme(true)
 	for k, v in pairs(Settings) do
 		Library.SettingChanged:Fire(k, v)
@@ -1987,6 +2173,13 @@ function Library:SetSetting(key, value)
 		applyShape()
 	elseif key == "Transparency" then
 		applyGlass(false)
+	elseif key == "Glass" then
+		applyGlass(true)
+	elseif key == "NoShadows" then
+		Library._applyShadows()
+	elseif key == "GlassPopups" then
+		applyGlass(true)
+		applyTheme(true) -- on-screen buttons repaint themselves through their painter
 	elseif key == "Gradient" then
 		applyGradients()
 		applyTheme(false)
@@ -2261,7 +2454,15 @@ function snapshot(root)
 		if obj:IsA("UIStroke") then
 			table.insert(items, { Obj = obj, Stroke = obj.Transparency })
 		elseif obj:IsA("GuiObject") then
-			local entry = { Obj = obj, Bg = obj.BackgroundTransparency }
+			-- a surface that is on glass right now is remembered with its NORMAL transparency: the fade
+			-- goes back through tween(), which turns the normal value into the glass one again
+			local bg = obj.BackgroundTransparency
+			if Settings.GlassPopups and Library._Float[obj] ~= nil then
+				bg = Library._Float[obj]
+			elseif Settings.Glass and Library._Soft[obj] ~= nil and Library._softSlot(obj) then
+				bg = Library._Soft[obj]
+			end
+			local entry = { Obj = obj, Bg = bg }
 			if obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox") then
 				entry.Text = obj.TextTransparency
 			end
@@ -2752,6 +2953,7 @@ local function showToast(opts, kind)
 		Parent = slot,
 	})
 	corner(12, card)
+	Library._float(card)
 	local cardStroke = stroke(card, 0.9)
 	local tint = kind.Slot or "AccentA"
 	-- Soft tinted circle with the icon in the type's colour.
@@ -2944,6 +3146,9 @@ local function islandFrame()
 		Parent = o.Root,
 	})
 	local round = corner(UDim.new(0, ISLAND_SMALL / 2), frame)
+	-- the island keeps its own black; Glass popups only makes it see-through (see applyGlass)
+	Library._Island = frame
+	frame.BackgroundTransparency = Settings.GlassPopups and 0.45 or 0
 	stroke(frame, 0.92, 1, Color3.new(1, 1, 1))
 	-- The icon is the star: a round badge on the left that grows with the island.
 	local tile = create("Frame", { Name = "Tile", AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 6, 0.5, 0), Size = UDim2.fromOffset(24, 24), BackgroundColor3 = "AccentA", ZIndex = 46, Parent = frame })
@@ -3384,6 +3589,22 @@ function Library:CreateWindow(opts)
 	pcall(function()
 		env.__PepsiUI = Library
 	end)
+	-- The old menu is gone now. Anything of it still sitting in Lighting (a blur that never faded
+	-- out because its script died) would blur the game for good, so it is removed here.
+	if not opts.KeepOthers then
+		pcall(function()
+			for _, child in ipairs(Lighting:GetChildren()) do
+				if child.Name == "PepsiUI_Blur" or child.Name == "PepsiUI_GlassFocus" then
+					child:Destroy()
+				end
+			end
+			local camera = workspace.CurrentCamera
+			local pane = camera and camera:FindFirstChild("PepsiUI_Glass")
+			if pane then
+				pane:Destroy()
+			end
+		end)
+	end
 
 	Library:LoadSettings()
 	local mobile = opts.Mobile
@@ -3482,6 +3703,7 @@ function Library:CreateWindow(opts)
 			Parent = holder,
 		})
 		corner(16 + layer[1] / 2, shadow)
+		Library._shadow(shadow)
 		self.Shadows[i] = shadow
 	end
 
@@ -4408,9 +4630,18 @@ function Window:_buttonOffset()
 end
 
 function Window:_blur(on)
-	if on and Settings.Blur then
+	-- Glass needs the game blurred behind the open menu (stronger than "Blur the game" alone). Roblox can
+	-- only blur the whole picture on phones: blurring just the part behind the window needs depth of
+	-- field, which mobile does not draw, and the glass part it needs mirrors the sun.
+	if on and (Settings.Blur or Settings.Glass) then
 		if not self.BlurEffect or not self.BlurEffect.Parent then
 			pcall(function()
+				-- a blur left behind by a menu that is gone would stay on screen forever: clear it first
+				for _, child in ipairs(Lighting:GetChildren()) do
+					if child.Name == "PepsiUI_Blur" then
+						child:Destroy()
+					end
+				end
 				local blur = Instance.new("BlurEffect")
 				blur.Name = "PepsiUI_Blur"
 				blur.Size = 0
@@ -4419,7 +4650,7 @@ function Window:_blur(on)
 			end)
 		end
 		if self.BlurEffect then
-			tween(self.BlurEffect, { Size = 14 }, 0.35)
+			tween(self.BlurEffect, { Size = Settings.Glass and 24 or 14 }, 0.35)
 		end
 	elseif self.BlurEffect then
 		tween(self.BlurEffect, { Size = 0 }, 0.25)
@@ -4732,8 +4963,8 @@ function Window:_onSetting(key, value)
 		if value then
 			self.RunFizz()
 		end
-	elseif key == "Blur" then
-		self:_blur(self.Open and value)
+	elseif key == "Blur" or key == "Glass" then
+		self:_blur(self.Open)
 	elseif key == "MenuScale" then
 		self:SetScale(value)
 	elseif key == "Collapsed" then
@@ -4867,6 +5098,7 @@ function Window:BuildToggleButton(opts)
 			Parent = button,
 		})
 		corner(UDim.new(1, 0), shadow)
+		Library._shadow(shadow)
 	end
 	local custom = opts.ButtonLogo or opts.Logo
 	local ring, ringGradient
@@ -5043,6 +5275,7 @@ function Window:Watermark(customText)
 		Parent = self.ButtonGui,
 	})
 	corner(11, bar)
+	Library._float(bar)
 	stroke(bar, 0.86)
 	padding(bar, 0, 14, 0, 12)
 	list(bar, 9, Enum.FillDirection.Horizontal, Enum.HorizontalAlignment.Left, Enum.VerticalAlignment.Center)
@@ -5111,6 +5344,7 @@ function Window:KeybindList(show)
 			Parent = self.ButtonGui,
 		})
 		corner(12, frame)
+		Library._float(frame)
 		stroke(frame, 0.86)
 		padding(frame, 10, 12, 10, 12)
 		list(frame, 6)
@@ -5218,7 +5452,8 @@ function Window:AddMobileButton(opts)
 			fillGradient.Enabled = true
 			tween(holder, { BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0 }, 0.2)
 		else
-			tween(holder, { BackgroundColor3 = Theme.Section, BackgroundTransparency = 0.08 }, 0.2)
+			local alpha, color = Library._floatLook(0.08)
+			tween(holder, { BackgroundColor3 = color, BackgroundTransparency = alpha }, 0.2)
 			task.delay(0.2, function()
 				if not handle.State then
 					fillGradient.Enabled = false
@@ -6788,9 +7023,13 @@ function Tab:Section(opts)
 		unbind(frame, "BackgroundColor3")
 	else
 		-- Glass card: see-through, with an edge that is brighter at the top.
-		glass(frame, 0)
+		glass(frame, 0, true)
 		corner(12, frame)
 		frameStroke = stroke(frame, 0.93)
+		Library._GlassStrokes[frameStroke] = 0.93
+		if Settings.Glass then
+			frameStroke.Transparency = 0.8
+		end
 		padding(frame, 12, 12, 12, 12)
 	end
 	list(frame, 6)
@@ -7697,6 +7936,7 @@ function Section:Toggle(opts)
 		corner(UDim.new(1, 0), shadow)
 		knob = create("Frame", { Name = "Knob", AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 3, 0.5, 0), Size = UDim2.fromOffset(18, 18), BackgroundColor3 = "SubText", ZIndex = 8, Parent = track })
 		corner(UDim.new(1, 0), knob)
+		Library._shadow(shadow)
 		e.KnobShadow = shadow
 		e.Track, e.Knob, e.Fill = track, knob, fill
 	end
@@ -12103,6 +12343,15 @@ function Window:BuildSettings(opts)
 	end }))
 	noSave(look2:Toggle({ Setting = "Collapsed", Name = "Collapsed sidebar", Default = self.Collapsed, DependsOn = navPick, DependsValue = "Sidebar", Callback = function(on)
 		Library:SetSetting("Collapsed", on)
+	end }))
+	noSave(look2:Toggle({ Setting = "Glass", Name = "Glass", Description = "Frosted glass look: the game is blurred behind the open menu and the window and its panels turn see-through", Default = Settings.Glass, Callback = function(on)
+		Library:SetSetting("Glass", on)
+	end }))
+	noSave(look2:Toggle({ Setting = "GlassPopups", Name = "Glass popups", Description = "Notifications, the watermark, the keybind list and on-screen buttons get the see-through glass look too", Default = Settings.GlassPopups, Callback = function(on)
+		Library:SetSetting("GlassPopups", on)
+	end }))
+	noSave(look2:Toggle({ Setting = "NoShadows", Name = "Remove shadows", Description = "Hides the dark shadow around the window, the open button and the switches", Default = Settings.NoShadows, Callback = function(on)
+		Library:SetSetting("NoShadows", on)
 	end }))
 	noSave(look2:Toggle({ Setting = "Blur", Name = "Blur the game", Description = "Blurs the background while the menu is open", Default = Settings.Blur, Callback = function(on)
 		Library:SetSetting("Blur", on)
