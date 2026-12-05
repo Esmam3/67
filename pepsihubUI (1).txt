@@ -1899,10 +1899,14 @@ function Library._glassLook(stored)
 	if not Settings.Glass then
 		return alpha, card and Theme.Section or Theme.Background
 	end
+	-- the Transparency slider works on top of the glass look, over its whole range: 0% is the plain
+	-- glass, every step up is a visibly clearer window
+	local floor = math.max(base, card and 0.91 or (Theme.Light and 0.4 or 0.5))
+	alpha = floor + (1 - floor) * Settings.Transparency * 0.9
 	if card then
-		return math.max(alpha, 0.91), Color3.new(1, 1, 1)
+		return alpha, Color3.new(1, 1, 1)
 	end
-	return math.max(alpha, Theme.Light and 0.4 or 0.5), Theme.Background:Lerp(Color3.new(1, 1, 1), Theme.Light and 0 or 0.08)
+	return alpha, Theme.Background:Lerp(Color3.new(1, 1, 1), Theme.Light and 0 or 0.08)
 end
 
 local function applyGlass(smooth)
