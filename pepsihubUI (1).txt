@@ -11389,19 +11389,7 @@ function Section:Stats(items, opts)
 		icon(tile, item.Icon or "activity", 16, item.Color or "AccentA", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
 		local value = text({ Parent = card, Text = tostring(item.Value or "0"), Font = "Bold", Size = 17, Pos = UDim2.fromOffset(50, 10), Sz = UDim2.new(1, -58, 0, 20), Truncate = true })
 		local label = text({ Parent = card, Text = tostring(item.Name or ""), Size = 11, Color = "SubText", Pos = UDim2.fromOffset(50, 31), Sz = UDim2.new(1, -58, 0, 14), Truncate = true })
-		local key = tostring(item.Name or i)
-		local format = item.Format
-		-- Resolve this once per card so the initial update and every animation frame agree.
-		if type(format) ~= "function" then
-			local mt = type(format) == "table" and getmetatable(format)
-			if not (type(mt) == "table" and type(rawget(mt, "__call")) == "function") then
-				if format ~= nil and format ~= false then
-					warn(("[Pepsi UI] Stats %q received a %s for Format. Using the default number format."):format(key, type(format)))
-				end
-				format = abbreviate
-			end
-		end
-		cards[key] = { Value = value, Label = label, Current = tonumber(item.Value), Format = format }
+		cards[tostring(item.Name or i)] = { Value = value, Label = label, Current = tonumber(item.Value), Format = item.Format }
 	end
 	for i, item in ipairs(items or {}) do
 		addCard(item, i)
@@ -11413,7 +11401,7 @@ function Section:Stats(items, opts)
 			return
 		end
 		local target = tonumber(value)
-		local fmt = c.Format
+		local fmt = c.Format or abbreviate
 		if not target or not c.Current or not Settings.Animations then
 			c.Value.Text = target and fmt(target) or tostring(value)
 			c.Current = target
